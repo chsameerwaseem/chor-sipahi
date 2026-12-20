@@ -6,8 +6,8 @@ const dec = new TextDecoder();
 
 // Free public servers (no account needed). A room code always maps to one server, so everyone meets there.
 export const BROKERS = [
-  { url: 'wss://broker.hivemq.com:8884/mqtt' },
   { url: 'wss://broker.emqx.io:8084/mqtt' },
+  { url: 'wss://broker.hivemq.com:8884/mqtt' },
   { url: 'wss://public.cloud.shiftr.io', username: 'public', password: 'public' },
 ];
 const PREFIX = 'chorsipahi-k7q2/v1/';
@@ -37,7 +37,7 @@ export class Mqtt {
     this.closed = false;
   }
 
-  connect(timeout = 8000) {
+  connect(timeout = 12000) {
     return new Promise((resolve, reject) => {
       let settled = false;
       const done = (err) => {
@@ -159,10 +159,17 @@ export function makeCode(broker = 0) {
 export const cleanCode = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
 export const myId = Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
-const connectTo = (i, opts) => {
+// Public servers are sometimes slow to answer, so a join gets a second try.
+async function connectTo(i, opts, attempts = 1) {
   const b = BROKERS[i];
-  return new Mqtt(b.url, { ...opts, username: b.username ?? null, password: b.password ?? null }).connect();
-};
+  let lastErr;
+  for (let k = 0; k < attempts; k++) {
+    try {
+      return await new Mqtt(b.url, { ...opts, username: b.username ?? null, password: b.password ?? null }).connect();
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr;
+}
 
 const topics = (code) => ({
   all: `${PREFIX}${code}/a`,
@@ -224,7 +231,7 @@ export class RoomHost extends Room {
 // A guest joins a room by code and talks only to the host.
 export class RoomGuest extends Room {
   async open() {
-    this.mq = await connectTo(brokerIndex(this.code), { clientId: `cs_${myId}`, will: { topic: this.t.host, payload: JSON.stringify({ t: 'bye', id: myId }) } });
+    this.mq = await connectTo(brokerIndex(this.code), { clientId: `cs_${myId}`, will: { topic: this.t.host, payload: JSON.stringify({ t: 'bye', id: myId }) } }, 2);
     this.wire();
     await this.mq.subscribe([this.t.all, this.t.priv(myId)]);
     this.lastHost = Date.now();

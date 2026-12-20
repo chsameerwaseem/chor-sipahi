@@ -272,7 +272,7 @@ async function joinRoom(raw) {
     clearInterval(retry);
     done();
     if (room === r && !st?.joined) leaveRoom('Room not found. Check the code and try again.');
-  }, 8000);
+  }, 10000);
   st.stopHello = () => { clearInterval(retry); done(); };
 }
 
