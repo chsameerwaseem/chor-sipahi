@@ -46,8 +46,8 @@ function sample(dist, avoid) {
   }
 }
 
-export function makeBots(count, avoidAvatar) {
-  const used = new Set([avoidAvatar]);
+export function makeBots(count, avoid = []) {
+  const used = new Set(Array.isArray(avoid) ? avoid : [avoid]);
   const names = new Set();
   const bots = [];
   const order = shuffle(AVATARS.map((a, i) => i).filter((i) => !used.has(i)));
@@ -57,15 +57,19 @@ export function makeBots(count, avoidAvatar) {
     let name;
     do { name = pick(NAMES[g]); } while (names.has(name));
     names.add(name);
-    bots.push({
-      name, avatar,
-      bluff: rand(0.15, 0.9), // how well it hides being the Chor
-      read: rand(0.6, 1.5), // how well it reads the table as Wazir
-      chatty: rand(0, 1),
-      speed: rand(0.75, 1.3),
-    });
+    bots.push({ name, avatar, ...botTraits() });
   }
   return bots;
+}
+
+// A personality for a computer player (also used when someone leaves an online game).
+export function botTraits() {
+  return {
+    bluff: rand(0.15, 0.9), // how well it hides being the Chor
+    read: rand(0.6, 1.5), // how well it reads the table as Wazir
+    chatty: rand(0, 1),
+    speed: rand(0.75, 1.3),
+  };
 }
 
 // Which emotes a bot suspect will send this round, and when (ms from the start of the bluff phase).
@@ -104,14 +108,16 @@ export class HumanModel {
 }
 
 // A bot Wazir weighs every emote it saw from the two suspects and picks the likelier Chor.
-export function wazirGuess(bot, suspects, log, humanModel) {
+// models[seat] holds what the bots learned about each human player.
+export function wazirGuess(bot, suspects, log, models = {}) {
   const avg = chorDist(0.5);
   const score = suspects.map((s) => {
     let llr = 0;
+    const model = models[s.seat];
     for (const m of log) {
       if (m.seat !== s.seat || !SUSPECT_SET.includes(m.emote)) continue;
-      const pc = s.human ? humanModel.p('chor', m.emote) : avg[m.emote];
-      const ps = s.human ? humanModel.p('sipahi', m.emote) : SIPAHI_D[m.emote];
+      const pc = model ? model.p('chor', m.emote) : avg[m.emote];
+      const ps = model ? model.p('sipahi', m.emote) : SIPAHI_D[m.emote];
       llr += Math.log(pc / ps);
     }
     return llr;

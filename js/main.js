@@ -4,6 +4,9 @@ import { save, persist, xpNeeded, spinReady, SPIN_COOLDOWN, resetSave } from './
 import { audio } from './audio.js';
 import { AVATARS, avatarSvg, roleArt, ROLES, ROLE_ORDER, logoCrown, tableArt, wheelSvg } from './art.js';
 import { Match } from './game.js';
+import { Table } from './table.js';
+import { initOnline, renderOnlineMenu, inRoom, leaveRoom } from './online.js';
+import { cleanCode } from './net.js';
 import { confetti, coinFly, countUp, setTimeScale, fmt, esc, rand, pulse } from './fx.js';
 import { makeBots } from './bots.js';
 
@@ -33,7 +36,7 @@ const SPIN = [
 ];
 
 let screen = 'home';
-let match = null;
+let leaveGame = null;
 let wheelAngle = 0;
 
 // ---------- settings & sound ----------
@@ -137,7 +140,7 @@ function renderHome() {
     <div class="menu">
       <button class="btn green big" data-act="play"><span class="ico"><svg><use href="#i-robot"/></svg></span><span class="lbl">Play vs Computer<small>Win coins against 3 bots</small></span></button>
       <button class="btn blue big" data-act="pass"><span class="ico"><svg><use href="#i-phone"/></svg></span><span class="lbl">Pass &amp; Play<small>4 friends, one phone</small></span></button>
-      <button class="btn orange big" data-act="online"><span class="ico"><svg><use href="#i-globe"/></svg></span><span class="lbl">Play Online<small>Invite friends with a code</small></span><span class="soon">SOON</span></button>
+      <button class="btn orange big" data-act="online"><span class="ico"><svg><use href="#i-globe"/></svg></span><span class="lbl">Play Online<small>Invite friends with a room code</small></span><span class="soon new">NEW</span></button>
     </div>
     <div class="dock">
       <button class="dock-btn" data-act="spin"><span class="ic">${spinReady() ? '<i class="dot"></i>' : ''}<svg><use href="#i-wheel"/></svg></span>Daily Spin</button>
@@ -183,26 +186,39 @@ function tableCard(t) {
 }
 
 // ---------- matches ----------
-async function runMatch(m, again) {
-  match = m;
-  m.onLeave = () => confirmBox(
-    m.mode === 'cpu' ? 'Leave this game?<br><small>Your entry coins will be lost.</small>' : 'Leave this game?',
-    'Leave', () => m.abort());
-  m.onMute = (btn) => {
-    const on = !(save.settings.sound || save.settings.music);
-    save.settings.sound = on;
-    save.settings.music = on;
-    persist();
-    applySettings();
-    audio.setMusic(on);
-    btn.querySelector('use').setAttribute('href', on ? '#i-sound-on' : '#i-sound-off');
-  };
-  show('game');
-  const res = await m.run();
-  match = null;
-  if (res === 'again') return again();
+function muteToggle(btn) {
+  const on = !(save.settings.sound || save.settings.music);
+  save.settings.sound = on;
+  save.settings.music = on;
+  persist();
+  applySettings();
+  audio.setMusic(on);
+  btn.querySelector('use').setAttribute('href', on ? '#i-sound-on' : '#i-sound-off');
+}
+
+function goHome() {
+  leaveGame = null;
   renderHome();
   show('home');
+}
+
+// vs Computer and Pass & Play run entirely on this phone.
+async function playLocal({ mode, players, rounds, entry = 0, again }) {
+  const table = new Table($('#screen-game'), {
+    players, viewer: mode === 'pass' ? null : 0, mode, rounds,
+    chip: mode === 'cpu' ? fmt(entry * 4) : 'Pass & Play',
+  });
+  const m = new Match({ mode, table, rounds, players, debugRoles, entry });
+  table.onMute = muteToggle;
+  table.onLeave = () => confirmBox(
+    mode === 'cpu' ? 'Leave this game?<br><small>Your entry coins will be lost.</small>' : 'Leave this game?',
+    'Leave', () => m.abort());
+  leaveGame = () => table.onLeave();
+  show('game');
+  const res = await m.run();
+  table.destroy();
+  if (res === 'again') return again();
+  goHome();
 }
 
 function startCPU(table) {
@@ -212,12 +228,12 @@ function startCPU(table) {
   }
   save.coins -= table.entry;
   persist();
-  const bots = makeBots(3, save.avatar);
+  const bots = makeBots(3, [save.avatar]);
   const players = [
-    { name: save.name, avatar: save.avatar, human: true },
-    ...bots.map((b) => ({ name: b.name, avatar: b.avatar, bot: b })),
+    { name: save.name, avatar: save.avatar, kind: 'local' },
+    ...bots.map((b) => ({ name: b.name, avatar: b.avatar, kind: 'bot', bot: b })),
   ];
-  runMatch(new Match({ mode: 'cpu', table, rounds: save.settings.rounds, players, debugRoles }), () => startCPU(table));
+  playLocal({ mode: 'cpu', players, rounds: save.settings.rounds, entry: table.entry, again: () => startCPU(table) });
 }
 
 // ---------- pass & play ----------
@@ -273,9 +289,9 @@ function startPass() {
     if (used.has(name.toLowerCase())) name = `${name.slice(0, 10)} ${i + 1}`;
     used.add(name.toLowerCase());
     p.name = name;
-    return { name, avatar: p.avatar, human: true };
+    return { name, avatar: p.avatar, kind: 'local' };
   });
-  runMatch(new Match({ mode: 'pass', rounds: save.settings.rounds, players, debugRoles }), startPass);
+  playLocal({ mode: 'pass', players, rounds: save.settings.rounds, again: startPass });
 }
 
 // ---------- daily spin ----------
@@ -363,7 +379,7 @@ function bindGrid(root, onPick) {
   });
 }
 
-function openWelcome() {
+function openWelcome(after) {
   let sel = Math.floor(Math.random() * AVATARS.length);
   const m = openModal(`<div class="panel welcome">
       <div class="panel-head">Welcome!</div>
@@ -390,6 +406,7 @@ function openWelcome() {
       audio.play('coins', 10);
       updateCoins(0);
       pulse(visibleCoin());
+      after?.();
     }, 250);
   };
 }
@@ -422,7 +439,7 @@ function openSettings() {
     ${row('music', 'Music', 'i-music')}
     ${row('vibrate', 'Vibration', 'i-vibrate')}
     <button class="btn red reset-btn">Reset progress</button>
-    <div class="ver">Chor Sipahi · test version 0.1</div>`));
+    <div class="ver">Chor Sipahi · test version 0.2</div>`));
   $$('.toggle', m.el).forEach((t) => {
     t.onclick = () => {
       const k = t.dataset.set;
@@ -471,8 +488,8 @@ function openStats() {
 const ACTIONS = {
   play: () => { renderTables(); show('tables'); },
   pass: () => { renderPass(); show('pass'); },
-  online: () => toast('Online rooms with friends are coming soon!'),
-  home: () => { renderHome(); show('home'); },
+  online: () => { renderOnlineMenu(); show('online'); },
+  home: () => { if (inRoom()) leaveRoom(); goHome(); },
   spin: openSpin,
   howto: openHowTo,
   stats: openStats,
@@ -501,8 +518,9 @@ addEventListener('popstate', () => {
   const modals = $$('#modals .modal');
   const top = modals[modals.length - 1];
   if (top) { top._close?.(); return; }
-  if (screen === 'game') match?.onLeave?.();
-  else if (screen !== 'home') { renderHome(); show('home'); }
+  if (screen === 'game') leaveGame?.();
+  else if (screen === 'online' && inRoom()) leaveRoom();
+  else if (screen !== 'home') goHome();
 });
 
 // ---------- start ----------
@@ -521,11 +539,16 @@ function makeMotes() {
   }
 }
 
+initOnline({ show, toast, confirmBox, goHome, muteToggle, setLeave: (fn) => { leaveGame = fn; } });
 applySettings();
 makeMotes();
 renderHome();
 show('home');
-if (!save.welcomed) setTimeout(openWelcome, 350);
+const roomLink = cleanCode(params.get('room'));
+if (roomLink) history.replaceState(null, '', location.pathname);
+const openRoomLink = () => { if (roomLink.length === 5) { renderOnlineMenu(roomLink); show('online'); } };
+if (!save.welcomed) setTimeout(() => openWelcome(openRoomLink), 350);
+else openRoomLink();
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }

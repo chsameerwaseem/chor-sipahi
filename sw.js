@@ -1,8 +1,9 @@
 // Offline support: always try the network first (so updates show at once), fall back to the saved copy.
-const CACHE = 'chor-sipahi-v1';
+const CACHE = 'chor-sipahi-v2';
 const FILES = [
   './', './index.html', './css/style.css', './manifest.webmanifest', './fonts/baloo2.woff2',
-  './js/main.js', './js/game.js', './js/art.js', './js/audio.js', './js/fx.js', './js/store.js', './js/bots.js',
+  './js/main.js', './js/game.js', './js/table.js', './js/online.js', './js/net.js', './js/art.js',
+  './js/audio.js', './js/fx.js', './js/store.js', './js/bots.js',
   './icons/icon-192.png', './icons/icon-512.png',
 ];
 
